@@ -1,0 +1,17 @@
+{
+  "name": "notebook-api-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/bridge.mjs",
+    "terminal": "node src/terminal-cli.mjs",
+    "test": "node --test",
+    "smoke": "node tools/smoke.mjs"
+  },
+  "license": "LicenseRef-AFY-1.0",
+  "description": "Bridge a logged-in browser Notebook terminal to a local OpenAI-compatible API and CLI via CDP and the accessibility tree."
+}

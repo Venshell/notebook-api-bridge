@@ -1,0 +1,7 @@
+{
+  "type": "OpenAI Chat Completions compatible",
+  "baseURL": "http://127.0.0.1:18766/v1",
+  "chatPath": "/chat/completions",
+  "model": "qwen4-35b-a3b-base",
+  "stream": true
+}

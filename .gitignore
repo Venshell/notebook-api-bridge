@@ -1,0 +1,13 @@
+/.env*
+/node_modules/
+/.venv/
+__pycache__/
+*.pyc
+*.log
+*.pem
+*.key
+*.safetensors*
+/api-key.txt
+*.local.json
+cookie.txt
+.DS_Store

@@ -1,0 +1,120 @@
+#!/usr/bin/env node
+import {createInterface} from 'node:readline/promises';
+import {StringDecoder} from 'node:string_decoder';
+import {pathToFileURL} from 'node:url';
+import {createCommandTransport} from './bridge.mjs';
+
+const usage = 'Usage: npm run terminal -- [--cwd /notebook/path] [--timeout seconds] [--exec "command"]\n' +
+  'Without --exec: one command per prompt, :quit to exit. Requires a dedicated QTC Notebook terminal.';
+export function parseArgs(args){
+  const opts={cwd:null,timeout:60,command:null,help:false};
+  while(args.length){
+    const flag=args.shift();
+    if(flag==='--help'||flag==='-h')return {...opts,help:true};
+    if(!['--cwd','--timeout','--exec'].includes(flag)||!args.length)throw new Error(usage);
+    const value=args.shift();
+    if(flag==='--cwd'){
+      if(!value.startsWith('/')||value.includes('\0'))throw new Error('--cwd must be an absolute Notebook path');
+      opts.cwd=value;
+    }else if(flag==='--timeout'){
+      if(!/^\d{1,3}$/.test(value)||Number(value)<1||Number(value)>300)
+        throw new Error('--timeout must be 1 to 300 seconds');
+      opts.timeout=Number(value);
+    }else{
+      if(!value.trim()||value.includes('\0'))throw new Error('--exec requires a nonempty command');
+      opts.command=value;
+    }
+  }
+  return opts;
+}
+
+// Treat child output as text, not instructions to the user's Windows terminal.
+function displayFilter(){
+  let state='text';
+  return s=>{
+    let out='';
+    for(const c of s){
+      if(state==='string'){if(c==='\x1b')state='string-esc';else if(c==='\x07'||c==='\x9c')state='text';continue;}
+      if(state==='string-esc'){state=c==='\\'?'text':'string';continue;}
+      if(state==='csi'){if(c>='@'&&c<='~')state='text';else if(c==='\x1b')state='esc';continue;}
+      if(state==='esc'){
+        state=c==='['?'csi':']P^_X'.includes(c)?'string':'text';
+        continue;
+      }
+      if(c==='\x1b'){state='esc';continue;}
+      if(c==='\x9b'){state='csi';continue;}
+      if('\x90\x98\x9d\x9e\x9f'.includes(c)){state='string';continue;}
+      if(c==='\n'||c==='\t'||(c>=' '&&(c<'\x7f'||c>'\x9f')))out+=c;
+    }
+    return out;
+  };
+}
+export async function execute(driver,{command,cwd=null,timeout=60}, {signal,output,warning}){
+  if(typeof command!=='string'||!command.trim()||command.includes('\0'))throw new Error('Invalid command');
+  const request=Buffer.from(JSON.stringify({command,cwd,timeout}));
+  if(request.length>16384)throw new Error('Command request exceeds 16 KiB');
+  const decode=new StringDecoder('utf8'),clean=displayFilter();
+  let pending='',code;
+  await driver.request(request,{
+    signal,
+    headers(status){if(status!==200)throw new Error('Notebook rejected the command request');},
+    chunk(buffer){
+      pending+=buffer.toString('ascii');
+      let end;
+      while((end=pending.indexOf('\n'))!==-1){
+        if(end>8192)throw new Error('Oversized command output frame');
+        const row=JSON.parse(pending.slice(0,end));
+        pending=pending.slice(end+1);
+        if(code!==undefined)throw new Error('Unexpected output after exit status');
+        if(typeof row.output==='string'&&/^[A-Za-z0-9+/]*={0,2}$/.test(row.output)){
+          output(clean(decode.write(Buffer.from(row.output,'base64'))));
+        }else if(Number.isInteger(row.exit)&&row.exit>=0&&row.exit<=255){
+          code=row.exit;
+          if(typeof row.error==='string')warning(displayFilter()(row.error));
+        }else throw new Error('Invalid command output');
+      }
+      if(pending.length>8192)throw new Error('Oversized command output frame');
+    }
+  });
+  if(pending||code===undefined)throw new Error('Notebook command output ended without a complete exit status');
+  output(clean(decode.end()));
+  return code;
+}
+
+async function main(){
+  const opts=parseArgs(process.argv.slice(2));
+  if(opts.help){console.log(usage);return;}
+  if(opts.command===null&&!process.stdin.isTTY)throw new Error('Use --exec when stdin is not an interactive terminal');
+  const driver=createCommandTransport(), controller=new AbortController();
+  let rl;
+  const interrupt=()=>{controller.abort();rl?.close();};
+  const run=command=>execute(driver,{...opts,command},{
+    signal:controller.signal,output:text=>process.stdout.write(text),
+    warning:text=>console.error(text)
+  });
+  process.on('SIGINT',interrupt);
+  try{
+    if(opts.command!==null){process.exitCode=await run(opts.command);return;}
+    console.error('Notebook commands run in a fresh Bash process. Use :quit to exit.');
+    rl=createInterface({input:process.stdin,output:process.stdout,historySize:0});
+    rl.on('SIGINT',interrupt);
+    const closed=new Promise(resolve=>rl.once('close',()=>resolve(null)));
+    while(!controller.signal.aborted){
+      let line;
+      try{line=await Promise.race([rl.question('notebook> ',{signal:controller.signal}),closed]);}
+      catch(e){if(controller.signal.aborted||e.code==='ERR_USE_AFTER_CLOSE')break;throw e;}
+      if(line===null||line.trim()===':quit')break;
+      if(!line.trim())continue;
+      try{const status=await run(line);if(status)console.error('Exit '+status);}
+      catch(e){if(!controller.signal.aborted)console.error(e.message);}
+    }
+  }catch(e){if(!controller.signal.aborted)throw e;}
+  finally{
+    rl?.close();
+    driver.close();
+    process.removeListener('SIGINT',interrupt);
+    if(controller.signal.aborted)process.exitCode=130;
+  }
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)
+  main().catch(e=>{console.error(e.message);process.exitCode=1;});
