@@ -17,11 +17,15 @@ def main():
     p.add_argument('--attn-implementation', default=None)
     p.add_argument('--experts-implementation', default=None)
     p.add_argument('--loader', default='causal-lm', choices=('causal-lm','image-text-to-text','qwen4-moe'))
-    p.add_argument('--vision', action='store_true', help='Enable Qwen4 inline image inputs')
-    p.add_argument('--tools', action='store_true', help='Enable Qwen4 native function calling')
+    p.add_argument('--vision', action='store_true', help='Enable inline image inputs via a vision adapter (see vision.py)')
+    p.add_argument('--vision-adapter', default='auto', choices=('auto','auto-processor','image-pad'),
+                   help='How images become model inputs; auto infers from the tokenizer')
+    p.add_argument('--vision-pad-token', default='<|image_pad|>',
+                   help='Placeholder token the chat template emits per image (image-pad adapter)')
+    p.add_argument('--tools', action='store_true', help='Enable native function calling (needs a tool-call chat template)')
     args=p.parse_args()
-    if (args.vision or args.tools) and args.loader!='qwen4-moe':
-        p.error('--vision and --tools require the qwen4-moe preset')
+    if args.vision and args.loader=='causal-lm':
+        p.error('--vision needs a vision-capable loader, e.g. --loader image-text-to-text')
     model_dir=args.model_dir.resolve(strict=True)
     if not model_dir.is_dir() or not (model_dir/'config.json').is_file():
         p.error('--model-dir must contain the local model config and weights')
@@ -88,11 +92,12 @@ def main():
         opts['use_kernels']=False
         opts.setdefault('attn_implementation','sdpa')
         opts.setdefault('experts_implementation','eager')
-        if args.vision:
-            from qwen4_image import Qwen4ImageInputs
-            processor=Qwen4ImageInputs(model_dir,tokenizer)
-        if args.tools and "tool_call" not in (tokenizer.chat_template or ""):
-            p.error('The local tokenizer is missing its Qwen4 function-call chat template')
+    if args.vision:
+        from vision import load_vision_adapter
+        processor=load_vision_adapter(args.vision_adapter,model_dir,tokenizer,pad_token=args.vision_pad_token)
+        print(f'Vision adapter: {processor.name}',flush=True)
+    if args.tools and "tool_call" not in (tokenizer.chat_template or ""):
+        p.error('The local tokenizer chat template has no tool-call support')
     print('Loading local model weights...',flush=True)
     model=loader.from_pretrained(model_dir,**opts).eval()
     with HTTPServer(('127.0.0.1',port),make_handler(Base,model,tokenizer,torch,input_device=args.device,processor=processor,allow_tools=args.tools)) as server:

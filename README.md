@@ -141,11 +141,18 @@ python3 -u serve_transformers.py --model-dir /absolute/path/to/local-model --dev
 
 ## 图片与函数调用（可选，示例后端）
 
-文本桥不必切换。仓库自带的示例后端为特定模型检查点提供了图片与函数调用适配；要启用，先确认你的检查点及运行环境支持，再用示例脚本启动兼容服务：
+文本桥不必切换。示例后端把图片输入做成通用适配器接口（`notebook/vision.py`）：适配器接收渲染好的提示词文本和解码后的图片列表，返回可直接喂给 `model.generate` 的输入。内置两种，`--vision-adapter auto`（默认）按 tokenizer 是否认识图片占位符自动选：
+
+- `image-pad`：chat template 每张图输出一个占位符 token（默认 `<|image_pad|>`，可用 `--vision-pad-token` 改），适配器按图片处理器的 patch 网格把它展开成实际视觉 token 数。
+- `auto-processor`：直接用检查点自带的 `AutoProcessor(text=..., images=...)`，适合大多数带 processor 的视觉语言模型。
+
+自己的后端也可以实现同一个接口：任何接受 `text=`、`images=` 并返回模型输入映射的可调用对象，都能作为 `processor` 传给 `worker.make_handler`；消息解析、图片校验和工具调用序列化在 `notebook/features.py`，与具体模型无关。
+
+启用时先确认检查点支持视觉/工具调用，再启动示例服务（loader 按模型选，视觉模型一般用 `image-text-to-text`，特定架构可用对应预设）：
 
 ~~~bash
 export NOTEBOOK_ENABLE_VISION=1
-python3 -u notebook/serve_transformers.py --model-dir /path/to/your-model --loader qwen4-moe --device cuda:0 --vision --tools
+python3 -u notebook/serve_transformers.py --model-dir /path/to/your-model --loader image-text-to-text --device cuda:0 --vision --tools
 # 在另一个专用终端，用同样的 NOTEBOOK_ENABLE_VISION=1 启动：
 python3 -u notebook/worker.py
 ~~~
