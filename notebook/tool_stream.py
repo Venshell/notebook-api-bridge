@@ -1,7 +1,7 @@
 """OpenAI wire records for buffered native tool generation."""
 import json
 import threading
-from qwen4_features import parse_calls
+from features import parse_calls
 
 def decode_completion(model, tok, result, defs, required, parallel):
     if not defs:

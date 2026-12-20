@@ -59,7 +59,7 @@ def make_handler(base, model, tok, torch, input_device="cuda", processor=None, a
                 options = req.get('stream_options') or {}
                 if not isinstance(options,dict):
                     raise ValueError('Invalid stream_options')
-                from qwen4_features import prepare
+                from features import prepare
                 inputs, defs, required = prepare(req,tok,processor,allow_tools)
                 prompt_n = inputs.input_ids.shape[1]
                 if prompt_n + limit > max_context:
