@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
 
-MODEL_ID = os.environ.get('NOTEBOOK_MODEL_ID', 'qwen4-35b-a3b-base')
+MODEL_ID = os.environ.get('NOTEBOOK_MODEL_ID', 'notebook-model')
 MAX_BODY = 262144
 VISION_MAX_BODY = 2 * 1024 * 1024
 MAX_RELAY = 2097152
@@ -170,7 +170,7 @@ def worker(command_runner=None):
     port=int(os.environ.get('NOTEBOOK_UPSTREAM_PORT', '8765'))
     if not 1024 <= port <= 65535:
         raise ValueError('Invalid NOTEBOOK_UPSTREAM_PORT')
-    key_file=Path(os.environ.get('NOTEBOOK_UPSTREAM_KEY_FILE', Path.home()/'.qwen4-notebook-api-key')).expanduser()
+    key_file=Path(os.environ.get('NOTEBOOK_UPSTREAM_KEY_FILE', Path.home()/'.notebook-api-bridge-key')).expanduser()
     import termios
     fd=sys.stdin.fileno()
     attrs=termios.tcgetattr(fd) if os.isatty(fd) else None

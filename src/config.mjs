@@ -1,12 +1,12 @@
 import {homedir} from 'node:os';
 import {join,resolve} from 'node:path';
 export function settings(env=process.env){
-  const port=Number(env.NOTEBOOK_LOCAL_PORT||env.QWEN4_LOCAL_PORT||18766);
+  const port=Number(env.NOTEBOOK_LOCAL_PORT||18766);
   if(!Number.isInteger(port)||port<1024||port>65535)throw new Error('Invalid local port (1024–65535)');
-  const model=env.NOTEBOOK_MODEL_ID||'qwen4-35b-a3b-base';
+  const model=env.NOTEBOOK_MODEL_ID||'notebook-model';
   if(!/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(model))throw new Error('Invalid NOTEBOOK_MODEL_ID');
   const local=env.LOCALAPPDATA||join(homedir(),'.local','state');
-  const keyFile=resolve(env.NOTEBOOK_LOCAL_KEY_FILE||join(local,'Qwen4Notebook','api-key.txt'));
+  const keyFile=resolve(env.NOTEBOOK_LOCAL_KEY_FILE||join(local,'NotebookApiBridge','api-key.txt'));
   const portFile=resolve(env.NOTEBOOK_CDP_PORT_FILE||join(local,'Microsoft','Edge','User Data','DevToolsActivePort'));
   const target=new URL(env.NOTEBOOK_WORKSPACE_URL||'https://www.modelscope.cn/code/workspace');
   if(target.protocol!=='https:'||target.username||target.password||target.search||target.hash||target.pathname==='/')

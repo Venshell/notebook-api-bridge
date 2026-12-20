@@ -28,7 +28,7 @@ def main():
     port=int(os.environ.get('NOTEBOOK_UPSTREAM_PORT','8765'))
     if not 1024 <= port <= 65535:
         p.error('Invalid NOTEBOOK_UPSTREAM_PORT')
-    key_file=Path(os.environ.get('NOTEBOOK_UPSTREAM_KEY_FILE', Path.home()/'.qwen4-notebook-api-key')).expanduser()
+    key_file=Path(os.environ.get('NOTEBOOK_UPSTREAM_KEY_FILE', Path.home()/'.notebook-api-bridge-key')).expanduser()
     key_file.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
     try:
         fd=os.open(key_file, os.O_WRONLY|os.O_CREAT|os.O_EXCL, 0o600)
