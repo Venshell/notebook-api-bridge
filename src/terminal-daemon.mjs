@@ -52,7 +52,12 @@ export function serve(driver,{key,path}){
       tail=tail.then(async()=>{
         if(socket.destroyed)return;
         try{
-          await driver.request(body,{signal:controller.signal,
+          const request=JSON.parse(body);
+          if(typeof request?.upload==='string'){
+            await driver.upload(request.upload,controller.signal);
+            write({status:200});
+            write({data:Buffer.from('{"exit":0}\n').toString('base64')});
+          }else await driver.request(body,{signal:controller.signal,
             headers:status=>write({status}),chunk:b=>write({data:b.toString('base64')})});
           end();
         }catch(e){if(!socket.destroyed)end(e.message);}

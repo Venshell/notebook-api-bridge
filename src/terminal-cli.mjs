@@ -4,13 +4,28 @@ import {StringDecoder} from 'node:string_decoder';
 import {pathToFileURL} from 'node:url';
 import {createCommandTransport} from './bridge.mjs';
 
+import {resolve} from 'node:path';
 import {endpoint,serve,client} from './terminal-daemon.mjs';
 
-const usage = 'Usage: npm run terminal -- [--cwd /notebook/path] [--timeout seconds] [--daemon | --tail handle | [--background] --exec "command"]\n' +
+const usage = 'Usage: npm run terminal -- [--cwd /notebook/path] [--timeout seconds] [--daemon | --upload file | --fetch HTTPS_URL filename | --tail handle | [--background] --exec "command"]\n' +
   'Without --exec: one command per prompt, :quit to exit. Requires a dedicated QTC Notebook terminal.';
 export function parseArgs(args){
   const opts={cwd:null,timeout:60,command:null,help:false};
   if(args.length===1&&args[0]==='--daemon')return {...opts,daemon:true};
+  if(args.length===2&&args[0]==='--upload'&&args[1].trim())return {...opts,upload:resolve(args[1])};
+  if(args.length===3&&args[0]==='--fetch'){
+    const url=new URL(args[1]),name=args[2];
+    if(url.protocol!=='https:'||url.username||url.password||!url.hostname||
+       !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,199}$/.test(name))throw new Error(usage);
+    const source=url.href.replaceAll("'","'\\''");
+    const command=[
+      'cd /mnt/workspace || exit 1',
+      'tmp=$(mktemp .qtc-XXXXXXXX) || exit 1',
+      'trap \'rm -f -- "$tmp"\' EXIT',
+      "curl -q -fsSL --proto '=https' --max-redirs 5 --max-time 280 --max-filesize 536870912 -o \"$tmp\" '"+source+"' && ln -T -- \"$tmp\" "+name
+    ].join('; ');
+    return {...opts,timeout:300,command:'('+command+')'};
+  }
   while(args.length){
     const flag=args.shift();
     if(flag==='--help'||flag==='-h')return {...opts,help:true};
@@ -57,9 +72,9 @@ function displayFilter(){
     return out;
   };
 }
-export async function execute(driver,{command,cwd=null,timeout=60,tail,background}, {signal,output,warning}){
-  if(!tail&&(typeof command!=='string'||!command.trim()||command.includes('\0')))throw new Error('Invalid command');
-  const request=Buffer.from(JSON.stringify(tail?{tail}:{command,cwd,timeout,background}));
+export async function execute(driver,{command,cwd=null,timeout=60,tail,background,upload}, {signal,output,warning}){
+  if(!upload&&!tail&&(typeof command!=='string'||!command.trim()||command.includes('\0')))throw new Error('Invalid command');
+  const request=Buffer.from(JSON.stringify(upload?{upload}:tail?{tail}:{command,cwd,timeout,background}));
   if(request.length>16384)throw new Error('Command request exceeds 16 KiB');
   const decode=new StringDecoder('utf8'),clean=displayFilter();
   let pending='',code;
@@ -98,7 +113,7 @@ async function main(){
     server.on('listening',()=>console.error('QTC daemon ready. Ctrl+C to stop.'));
     return;
   }
-  if(!opts.tail&&opts.command===null&&!process.stdin.isTTY)throw new Error('Use --exec when stdin is not an interactive terminal');
+  if(!opts.upload&&!opts.tail&&opts.command===null&&!process.stdin.isTTY)throw new Error('Use --exec when stdin is not an interactive terminal');
   let driver;
   try{driver=client(endpoint());}catch{throw new Error('Start --daemon first and check the QTC key');}
   const controller=new AbortController();
@@ -110,7 +125,7 @@ async function main(){
   });
   process.on('SIGINT',interrupt);
   try{
-    if(opts.tail||opts.command!==null){process.exitCode=await run(opts.command);return;}
+    if(opts.upload||opts.tail||opts.command!==null){process.exitCode=await run(opts.command);return;}
     console.error('Notebook commands share cwd and exported variables. Use :quit to exit.');
     rl=createInterface({input:process.stdin,output:process.stdout,historySize:0});
     rl.on('SIGINT',interrupt);

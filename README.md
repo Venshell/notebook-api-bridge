@@ -190,6 +190,17 @@ node .\src\terminal-cli.mjs --cwd /mnt/workspace --timeout 120  # 连续手动�
 
 守护进程按工作区配置、Edge 端口文件和本地密钥目录区分 Windows 命名管道，首次请求建立 CDP 连接，断线后下次请求重新连接，可能需重新授权。管道通过 TLS-PSK 验证双方，独立随机密钥保存在本地 API Key 同目录的 qtc-*.key，请限制目录访问。最多 16 个已接收请求串行运行，排队或通信空闲 10 分钟断开。客户端断开会取消请求，重启不重放未确认命令。
 
+### 传文件到 DSW-GPU
+
+```powershell
+node .\src\terminal-cli.mjs --upload D:\work\package.zip
+node .\src\terminal-cli.mjs --fetch https://example.org/package.zip package.zip
+```
+
+已有公开 HTTPS 直链时，替换示例 URL 和文件名，Notebook 通过 curl 直接下载，QTC 只传命令。目标为 /mnt/workspace 下的新文件，文件名限英文数字、下划线、点和连字符，开头只允许英文数字和下划线。依赖 mktemp、curl 和支持硬链接的目标文件系统。勿传带凭据的 URL。桥不会自动公开本机文件。
+
+本机文件用 --upload。保持唯一一个目标工作区，在 IDE 资源管理器展开 DSW-GPU (/mnt/workspace)，确保根行可见且没有遮挡。守护进程复用 CDP，通过浏览器原生文件拖放交给已登录 IDE，文件内容不进入 QTC，不导出 Cookie。与 ModelScope Workspace 云端目录分开。单文件最多 512 MiB。上传期间保持窗口布局，使用新文件名，已显示同名项会被拒绝。最多等待 60 秒确认文件树出现对应路径，虚拟列表未显示时请核对远端目录，避免重复操作。重要文件请另核 SHA-256。
+
 CLI 不监听 HTTP 端口，不接入模型的工具调用，不读取浏览器 Cookie 或 API Key。只在自己信任的 Windows 和 Notebook 上启用；命令拥有 Notebook 当前账户的权限。CLI 与模型 API 的 Q5 worker 不共享终端，同时使用时须各自选中对应终端再发请求。
 
 ## License

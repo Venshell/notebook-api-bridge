@@ -143,7 +143,15 @@ function terminalTransport({portFile=settings().portFile,acceptTarget=settings()
     }while(Date.now()<until);
     return null;
   }
-  return {async request(body,{signal,headers,chunk}){
+  return {async upload(file,signal){
+    if(!command||busy)throw new PublicError(429,'Command transport unavailable');
+    busy=true;
+    try{
+      await connect();
+      const {upload}=await import('./ide-upload.mjs');
+      return await upload({send,acceptTarget},file,signal);
+    }finally{busy=false;}
+  },async request(body,{signal,headers,chunk}){
     if(busy)throw new PublicError(429,'Notebook is busy; retry after the current response');
     busy=true;let s,objectId,active=false;
     const tag=randomBytes(8).toString('hex');
