@@ -50,7 +50,7 @@ export function createTransport(options){return terminalTransport(options);}
 export function createCommandTransport(options){return terminalTransport(options,true);}
 function terminalTransport({portFile=settings().portFile,acceptTarget=settings().acceptTarget}={},command=false){
   const wire=command?'QTC':'Q5';
-  const ready=nodes=>command?(strings(nodes).includes('QTC_COMMAND_READY v4')?4:0):protocol(nodes);
+  const ready=nodes=>command?(strings(nodes).includes('QTC_COMMAND_READY v5')?5:0):protocol(nodes);
   let ws,send,busy=false;
   async function connect(){
     if(!ws||ws.readyState!==WebSocket.OPEN){ws=await openSocket(portFile,command?90000:17000);send=rpc(ws);}
@@ -222,6 +222,11 @@ function terminalTransport({portFile=settings().portFile,acceptTarget=settings()
         if(p.done){
           active=false;
           if(p.error)throw new PublicError(502,p.error);
+          if(command){
+            // Delivery is complete. A failed display update must never trigger a rerun.
+            try{await type(s,objectId,`QTCA ${tag} ${nonce} ${offset}\n`);}
+            catch{console.warn('QTC output received but viewport update failed');}
+          }
           return;
         }
         if(!command&&!p.data)await sleep(s.version>=3?85:270);

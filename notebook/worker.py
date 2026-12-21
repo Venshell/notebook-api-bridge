@@ -164,6 +164,39 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):
         return None
 
+class CommandDisplay:
+    """Project acknowledged records onto the viewport without erasing scrollback."""
+    def __init__(self):
+        from collections import deque
+        self.recent = deque(maxlen=2)
+
+    def render(self, tag, data, cols, rows):
+        output = bytearray()
+        status = None
+        for line in data.splitlines():
+            record = json.loads(line)
+            if 'output' in record:
+                output.extend(base64.b64decode(record['output'], validate=True))
+            elif 'exit' in record:
+                status = record['exit']
+        if status is None:
+            return ''
+        # Only printable text reaches xterm. Prefix rows so output cannot pose as protocol.
+        text = ''.join(c if c == '\n' or c.isprintable() else ' '
+                       for c in output.decode('utf-8', 'replace')).rstrip('\n')
+        title = f'[{tag[:8]}] exit {status}'
+        self.recent.append((title, text[-2048:]))
+        # Advance the normal buffer, then move back over blank rows. Never erase history.
+        history = title + '\n' + ('| ' + text.replace('\n', '\n| ') + '\n' if text else '')
+        view = []
+        width = max(1, (cols - 6) // 2)
+        for header, tail in self.recent:
+            view.append(header)
+            for line in tail.splitlines()[-min(4, max(1, (rows - 5) // 2)):]:
+                view.append('| ' + ('…' if len(line) > width else '') + line[-width:])
+        return history + '\n' * rows + '\x1b[H' + '\n'.join(view) + '\n'
+
+
 def worker(command_runner=None):
     wire='QTC' if command_runner is not None else 'Q5'
     max_body=16384 if command_runner is not None else (VISION_MAX_BODY if os.environ.get('NOTEBOOK_ENABLE_VISION')=='1' else MAX_BODY)
@@ -181,6 +214,7 @@ def worker(command_runner=None):
     op=build_opener(ProxyHandler({}),NoRedirect())
     lock=threading.Condition()
     current={}
+    display=CommandDisplay() if command_runner is not None and attrs else None
     def request(job,body):
         response=None
         try:
@@ -233,7 +267,7 @@ def worker(command_runner=None):
         ready()
     def ready():
         if command_runner is not None:
-            print('QTC_COMMAND_READY v4',flush=True)
+            print('QTC_COMMAND_READY v5',flush=True)
         else:
             print('Q5_BRIDGE_READY v2',flush=True)
             print('Q5_BRIDGE_READY v3',flush=True)
@@ -315,7 +349,14 @@ def worker(command_runner=None):
                         if len(packed)+28<len(part):
                             payload['data']=base64.b64encode(packed).decode()
                             payload['codec']='deflate'
+                    if display and payload['done'] and not payload['error']:
+                        current['receipt']=(nonce,str(len(current['out'])))
                     reply(tag,nonce,payload,width)
+                elif verb=='QTCA' and display and current.get('receipt')==tuple(args):
+                    del current['receipt']
+                    size=os.get_terminal_size(fd)
+                    sys.stdout.write(display.render(tag,current['out'],size.columns,size.lines))
+                    ready()
                 elif verb==wire+'C' and not args:
                     current['cancel'].set()
             except (ValueError,IndexError):

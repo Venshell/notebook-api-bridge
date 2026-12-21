@@ -175,9 +175,11 @@ python3 -u /mnt/workspace/notebook-cli/terminal_worker.py
 
 保持 QTC 终端至少 37 行，建议最大化面板，执行中不要缩小窗口。发送前检测到行数不足会拒绝执行。如果发送后回包丢失，先检查远端状态再决定是否重试。
 
-QTC v4 需要同步更新上述两个文件并重启命令 worker。1950 字节以内的 JSON 请求由 QTCX 将启动、输入与首次读取合为一行，长请求仍按协议分帧。CLI 在页面中按请求标识筛选无障碍行，轮询间隔由 20 ms 退避到 200 ms，按字节偏移读增量。Q5 仍独立运行。
+QTC v5 需要同步更新上述两个文件并重启命令 worker。1950 字节以内的 JSON 请求由 QTCX 将启动、输入与首次读取合为一行，长请求仍按协议分帧。CLI 在页面中按请求标识筛选无障碍行，轮询间隔由 20 ms 退避到 200 ms，按字节偏移读增量。Q5 仍独立运行。
 
-出现 `QTC_COMMAND_READY v4` 后，在 Windows PowerShell 从仓库目录运行：
+QTC v5 在桥收到完整回包并确认请求标识、末帧编号和字节数后才更新 IDE 屏幕。空闲时保留最近两次结果的退出码和各自最后四行摘要，长行截取末尾。完整可打印输出会进入 IDE 终端的普通回滚缓冲区，受 IDE 历史行数设置限制。输出可能含敏感信息，请勿在共享屏幕上运行涉及密钥的命令。Windows CLI、后台日志和 Q5 不受此显示规则影响。更新后需重启本机 daemon 和命令 worker。
+
+出现 `QTC_COMMAND_READY v5` 后，在 Windows PowerShell 从仓库目录运行：
 
 ```powershell
 node .\src\terminal-cli.mjs --daemon       # 在独立窗口启动一次，Ctrl+C 停止

@@ -67,7 +67,7 @@ class CommandTest(unittest.TestCase):
         job = subprocess.Popen([sys.executable, '-u', str(script)], env=env, text=True,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         try:
-            self.assertEqual(job.stdout.readline().strip(), 'QTC_COMMAND_READY v4')
+            self.assertEqual(job.stdout.readline().strip(), 'QTC_COMMAND_READY v5')
             tag, nonce = 'abcdef1234567890', '1234abcd'
             job.stdin.write(f'Q5B {tag}\nQ5R {tag}\nQTCB {tag}\nQTCI {tag} 0 {payload}\nQTCR {tag}\n')
             job.stdin.flush()
@@ -78,7 +78,7 @@ class CommandTest(unittest.TestCase):
                 pieces = []
                 while True:
                     line = job.stdout.readline().strip()
-                    if line == 'QTC_COMMAND_READY v4':
+                    if line == 'QTC_COMMAND_READY v5':
                         break
                     self.assertTrue(line.startswith(f'QTC_{tag}_{nonce} '))
                     _, index, data = line.split()
