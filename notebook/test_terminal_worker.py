@@ -8,14 +8,18 @@ import time
 import unittest
 from pathlib import Path
 
-from terminal_worker import run_command
+from terminal_worker import Session
 
 
 @unittest.skipUnless(os.name == 'posix' and Path('/bin/bash').exists(), 'Linux notebook worker')
 class CommandTest(unittest.TestCase):
+    def setUp(self):
+        self.session = Session()
+        self.addCleanup(self.session.close)
+
     def run_shell(self, command, *, cwd=None, timeout=5):
         records = []
-        run_command(json.dumps({'command': command, 'cwd': cwd, 'timeout': timeout}).encode(),
+        self.session(json.dumps({'command': command, 'cwd': cwd, 'timeout': timeout}).encode(),
                     threading.Event(), lambda data: records.append(json.loads(data)))
         output = b''.join(base64.b64decode(r['output']) for r in records if 'output' in r)
         return output, records[-1]
@@ -32,6 +36,29 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(result['exit'], 124)
         self.assertLess(time.monotonic() - started, 5)
 
+    def test_session_and_timeout(self):
+        self.run_shell('cd /tmp; export TEST_QTC="hello world"')
+        self.run_shell('cd /; unset TEST_QTC; sleep 30', timeout=1)
+        self.assertEqual(self.run_shell('pwd; printf "%s" "$TEST_QTC"')[0], b'/tmp\nhello world')
+        self.run_shell('unset TEST_QTC')
+        self.assertEqual(self.run_shell('echo "$TEST_QTC"')[0], b'\n')
+
+    def test_background_snapshot(self):
+        def request(body):
+            records = []
+            self.session(json.dumps(body).encode(), threading.Event(),
+                         lambda data: records.append(json.loads(data)))
+            self.assertEqual(records[-1], {'exit': 0})
+            self.assertTrue(all(len(json.dumps(row)) < 8192 for row in records))
+            return b''.join(base64.b64decode(row['output']) for row in records[:-1])
+
+        self.run_shell('cd /tmp; export TEST_QTC=yes')
+        handle = request(dict(command='head -c 40000 /dev/zero; pwd; echo "$TEST_QTC"; exit 7',
+                              cwd=None, timeout=5, background=True)).decode().strip()
+        self.assertRegex(handle, r'^[a-f0-9]{16}$')
+        self.session.tasks[handle].thread.join(6)
+        self.assertEqual(request(dict(tail=handle)), b'exit 7\n' + b'\0' * (32768 - 9) + b'/tmp\nyes\n')
+
     def test_worker_protocol_is_separate_and_streaming(self):
         script = Path(__file__).with_name('terminal_worker.py')
         env = dict(os.environ, PYTHONIOENCODING='utf8')
@@ -40,7 +67,7 @@ class CommandTest(unittest.TestCase):
         job = subprocess.Popen([sys.executable, '-u', str(script)], env=env, text=True,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         try:
-            self.assertEqual(job.stdout.readline().strip(), 'QTC_COMMAND_READY v3')
+            self.assertEqual(job.stdout.readline().strip(), 'QTC_COMMAND_READY v4')
             tag, nonce = 'abcdef1234567890', '1234abcd'
             job.stdin.write(f'Q5B {tag}\nQ5R {tag}\nQTCB {tag}\nQTCI {tag} 0 {payload}\nQTCR {tag}\n')
             job.stdin.flush()
@@ -51,7 +78,7 @@ class CommandTest(unittest.TestCase):
                 pieces = []
                 while True:
                     line = job.stdout.readline().strip()
-                    if line == 'QTC_COMMAND_READY v3':
+                    if line == 'QTC_COMMAND_READY v4':
                         break
                     self.assertTrue(line.startswith(f'QTC_{tag}_{nonce} '))
                     _, index, data = line.split()

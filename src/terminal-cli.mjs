@@ -4,16 +4,21 @@ import {StringDecoder} from 'node:string_decoder';
 import {pathToFileURL} from 'node:url';
 import {createCommandTransport} from './bridge.mjs';
 
-const usage = 'Usage: npm run terminal -- [--cwd /notebook/path] [--timeout seconds] [--exec "command"]\n' +
+
+const usage = 'Usage: npm run terminal -- [--cwd /notebook/path] [--timeout seconds] [--tail handle | [--background] --exec "command"]\n' +
   'Without --exec: one command per prompt, :quit to exit. Requires a dedicated QTC Notebook terminal.';
 export function parseArgs(args){
   const opts={cwd:null,timeout:60,command:null,help:false};
   while(args.length){
     const flag=args.shift();
     if(flag==='--help'||flag==='-h')return {...opts,help:true};
-    if(!['--cwd','--timeout','--exec'].includes(flag)||!args.length)throw new Error(usage);
+    if(flag==='--background'){opts.background=true;continue;}
+    if(!['--tail','--cwd','--timeout','--exec'].includes(flag)||!args.length)throw new Error(usage);
     const value=args.shift();
-    if(flag==='--cwd'){
+    if(flag==='--tail'){
+      if(!/^[a-f0-9]{16}$/.test(value))throw new Error('Invalid task handle');
+      opts.tail=value;
+    }else if(flag==='--cwd'){
       if(!value.startsWith('/')||value.includes('\0'))throw new Error('--cwd must be an absolute Notebook path');
       opts.cwd=value;
     }else if(flag==='--timeout'){
@@ -25,6 +30,7 @@ export function parseArgs(args){
       opts.command=value;
     }
   }
+  if(opts.background&&!opts.command||opts.tail&&(opts.command||opts.cwd||opts.timeout!==60))throw new Error(usage);
   return opts;
 }
 
@@ -49,9 +55,9 @@ function displayFilter(){
     return out;
   };
 }
-export async function execute(driver,{command,cwd=null,timeout=60}, {signal,output,warning}){
-  if(typeof command!=='string'||!command.trim()||command.includes('\0'))throw new Error('Invalid command');
-  const request=Buffer.from(JSON.stringify({command,cwd,timeout}));
+export async function execute(driver,{command,cwd=null,timeout=60,tail,background}, {signal,output,warning}){
+  if(!tail&&(typeof command!=='string'||!command.trim()||command.includes('\0')))throw new Error('Invalid command');
+  const request=Buffer.from(JSON.stringify(tail?{tail}:{command,cwd,timeout,background}));
   if(request.length>16384)throw new Error('Command request exceeds 16 KiB');
   const decode=new StringDecoder('utf8'),clean=displayFilter();
   let pending='',code;
@@ -84,7 +90,7 @@ export async function execute(driver,{command,cwd=null,timeout=60}, {signal,outp
 async function main(){
   const opts=parseArgs(process.argv.slice(2));
   if(opts.help){console.log(usage);return;}
-  if(opts.command===null&&!process.stdin.isTTY)throw new Error('Use --exec when stdin is not an interactive terminal');
+  if(!opts.tail&&opts.command===null&&!process.stdin.isTTY)throw new Error('Use --exec when stdin is not an interactive terminal');
   const driver=createCommandTransport(), controller=new AbortController();
   let rl;
   const interrupt=()=>{controller.abort();rl?.close();};
@@ -94,8 +100,8 @@ async function main(){
   });
   process.on('SIGINT',interrupt);
   try{
-    if(opts.command!==null){process.exitCode=await run(opts.command);return;}
-    console.error('Notebook commands run in a fresh Bash process. Use :quit to exit.');
+    if(opts.tail||opts.command!==null){process.exitCode=await run(opts.command);return;}
+    console.error('Notebook commands share cwd and exported variables. Use :quit to exit.');
     rl=createInterface({input:process.stdin,output:process.stdout,historySize:0});
     rl.on('SIGINT',interrupt);
     const closed=new Promise(resolve=>rl.once('close',()=>resolve(null)));
@@ -105,7 +111,7 @@ async function main(){
       catch(e){if(controller.signal.aborted||e.code==='ERR_USE_AFTER_CLOSE')break;throw e;}
       if(line===null||line.trim()===':quit')break;
       if(!line.trim())continue;
-      try{const status=await run(line);if(status)console.error('Exit '+status);}
+      try{const status=await run(line);opts.cwd=null;if(status)console.error('Exit '+status);}
       catch(e){if(!controller.signal.aborted)console.error(e.message);}
     }
   }catch(e){if(!controller.signal.aborted)throw e;}
