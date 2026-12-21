@@ -2,7 +2,7 @@
 
 把你自己的、已登录浏览器中的 Notebook 推理服务接到本机 OpenAI Chat Completions 兼容接口。以魔搭 Notebook 为例；模型 ID、监听端口、工作区和 Chromium 调试配置都可换。模型仍在 Notebook 中计算。
 
-它有两种用法，共用同一条传输通道：
+终端 CLI 和模型 API 桥使用相同的传输机制，各自连接专用终端。
 
 - **终端 CLI**：在本机敲命令，在 Notebook 里执行并实时拿回输出。不需要先部署模型，最容易先跑通。
 - **模型 API 桥**：把 Notebook 里只监听 `127.0.0.1` 的 OpenAI 兼容推理服务，接到本机 `http://127.0.0.1:18766/v1`，供任意 OpenAI 兼容客户端使用。
@@ -25,7 +25,7 @@ Windows: src/bridge.mjs ── Edge CDP ──▶ 已登录的魔搭工作区页
 本机 ◀── 轮询无障碍树（Accessibility tree）读回终端文字并拼帧
 ```
 
-写入靠对 xterm 的 helper textarea 派发粘贴事件；读出靠终端的屏幕阅读器/无障碍模式——xterm 本体是 canvas 直接读不到文字，但无障碍树里有它显示的文本行。请求和响应都切成带序号、偏移量和随机标记的 base64 分帧，所以某一帧还没刷新出来时可以安全重试，不丢不重。
+写入靠对 xterm 的 helper textarea 派发粘贴事件；读出靠终端的屏幕阅读器/无障碍模式——xterm 本体是 canvas 直接读不到文字，但无障碍树里有它显示的文本行。请求和响应都切成带序号、偏移量和随机标记的 base64 分帧，读取时可按偏移量重新请求缺失的响应帧。若未收到完整结果，请先确认远端执行状态，避免重复执行命令。
 
 全程不导出 Cookie、不经过第三方中继、不开公网端口。代价是：Edge 必须开着、目标终端必须保持选中、吞吐受无障碍树轮询限制，只适合命令和文本生成这类小流量。
 
@@ -51,16 +51,18 @@ Windows: src/bridge.mjs ── Edge CDP ──▶ 已登录的魔搭工作区页
    python3 -u /mnt/workspace/notebook-cli/terminal_worker.py
    ```
 
-   看到 `QTC_COMMAND_READY v3` 即就绪。之后**保持这个终端被选中**，且只保留一个这样的终端——本地靠标题和就绪标记定位它，多开会定位失败。关闭这个终端即停用命令通道。
+   看到 `QTC_COMMAND_READY v5` 即就绪。将终端展开至至少 37 行，**保持这个终端被选中**，且只保留一个这样的终端——本地靠标题和就绪标记定位它，多开会定位失败。关闭这个终端即停用命令通道。
 
-5. **在本机发命令**：
+5. **在本机启动守护进程并发命令**。在仓库目录运行以下命令。
 
    ```powershell
+   npm run terminal -- --daemon   # 保持这个窗口运行
+   # 另开 PowerShell，在同一仓库目录运行以下命令
    npm run terminal -- --exec 'pwd; nvidia-smi -L'   # 单次命令，退出码原样返回
    npm run terminal                                   # 交互模式，一行一条，:quit 退出
    ```
 
-   交互模式复用同一个 CDP 连接，Edge 授权只弹一次；`--exec` 每跑一条都是新进程，可能每次都要点授权，长任务建议用交互模式。每条命令都在新的 Bash 里执行，`cd`、`export` 不跨命令保留，多步操作写进同一条命令。默认限时 60 秒，`--timeout` 最长 300 秒；不支持 `vim`、`top` 等交互程序，也不支持命令启动后再输入。
+   交互模式和 `--exec` 都通过守护进程复用 CDP 连接。首次连接或断线重连时可能需要 Edge 授权。同一 worker 的前台命令共享工作目录和导出变量。默认限时 60 秒，`--timeout` 最长 300 秒；不支持 `vim`、`top` 等交互程序，也不支持命令启动后再输入。
 
 ## 快速开始：模型 API 桥
 
@@ -74,12 +76,12 @@ Windows: src/bridge.mjs ── Edge CDP ──▶ 已登录的魔搭工作区页
 | 现象 | 多半是 | 处理 |
 |---|---|---|
 | `Edge CDP is not enabled` | Edge 没开本机调试，或 `DevToolsActivePort` 不在默认位置 | 开启 Edge 远程调试；或用 `NOTEBOOK_CDP_PORT_FILE` 指定该文件路径 |
-| 等授权超时 | Edge 弹了调试授权但没点 | 点允许后重试；长任务用交互模式只授权一次 |
-| `Select the QTC command terminal...` | worker 终端没选中、无障碍模式没开，或 worker 没启动 | 回到工作区选中那个终端，确认能看到 `QTC_COMMAND_READY v3` |
+| 等授权超时 | Edge 弹了调试授权但没点 | 允许本机守护进程连接，保持其运行 |
+| `Select the QTC command terminal...` | worker 终端没选中、无障碍模式没开，或 worker 没启动 | 回到工作区选中那个终端，确认能看到 `QTC_COMMAND_READY v5` |
 | `Multiple command terminals found` | 开了多个 worker 终端或多个工作区标签页 | 只保留一个 |
-| `Could not read response from the QTC command terminal` | 终端失焦、被切走，或上一条命令还在跑 | 重新选中终端，等上一条结束；卡死就关掉该终端重开 worker |
+| `QTC response lost` | 终端失焦、被切走，或上一条命令还在跑 | 恢复终端可见性，先核对远端执行结果再决定是否重试 |
 | `Notebook is busy`（429） | 上一笔请求还没结束 | 等它完成，通道并发为 1 |
-| 命令里的后台任务被杀 | worker 在命令结束时会清理整个进程组 | 长任务用 `setsid` 脱离进程组再后台运行 |
+| 命令里的后台任务被杀 | worker 在命令结束时会清理整个进程组 | 使用 `--background --exec` 启动并通过 `--tail` 查询，最长 300 秒 |
 
 ## 客户端配置
 
