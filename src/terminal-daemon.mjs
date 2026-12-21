@@ -2,13 +2,13 @@ import tls from 'node:tls';
 import {randomBytes,createHash} from 'node:crypto';
 import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import {dirname,join} from 'node:path';
-import {settings} from './config.mjs';
+import {settings,workspaceRoot} from './config.mjs';
 
 const secure={minVersion:'TLSv1.2',maxVersion:'TLSv1.2',ciphers:'PSK-AES256-GCM-SHA384'};
 export function endpoint(create=false){
   const {keyFile,portFile}=settings();
   const dir=dirname(keyFile);
-  const name='qtc-'+createHash('sha256').update(JSON.stringify([dir,portFile,process.env.NOTEBOOK_WORKSPACE_URL])).digest('hex').slice(0,24);
+  const name='qtc-'+createHash('sha256').update(JSON.stringify([dir,portFile,process.env.NOTEBOOK_WORKSPACE_URL,workspaceRoot()])).digest('hex').slice(0,24);
   const file=join(dir,name+'.key');
   if(create){
     mkdirSync(dir,{recursive:true,mode:0o700});

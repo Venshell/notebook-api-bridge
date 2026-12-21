@@ -39,3 +39,12 @@ test('a disconnected worker never looks like a successful command',async()=>{
     headers(200);chunk(Buffer.from('{"exit":0'));
   }},{command:'demo'},{output(){},warning(){}}),/complete exit status/);
 });
+
+test('file transfer root defaults, validation and shell quoting',()=>{
+  const command=env=>parseArgs(['--fetch','https://example.org/file','file'],env).command;
+  assert(command({}).startsWith("(cd -- '/mnt/workspace' ||"));
+  assert(command({NOTEBOOK_WORKSPACE_ROOT:"/data/team's files"}).startsWith("(cd -- '/data/team'\\''s files' ||"));
+  for(const path of ['relative','/data/../private','/data//private','/data/','/data\nother','']){
+    assert.throws(()=>command({NOTEBOOK_WORKSPACE_ROOT:path}),/NOTEBOOK_WORKSPACE_ROOT/);
+  }
+});

@@ -1,5 +1,12 @@
 import {homedir} from 'node:os';
 import {join,resolve} from 'node:path';
+export function workspaceRoot(env=process.env){
+  const root=env.NOTEBOOK_WORKSPACE_ROOT??'/mnt/workspace';
+  if(!root.startsWith('/')||root.length>1024||/[\\\x00-\x1f\x7f]/.test(root)||
+     root.slice(1).split('/').some(part=>!part||part==='.'||part==='..'))
+    throw new Error('NOTEBOOK_WORKSPACE_ROOT must be an absolute Linux directory without trailing slash');
+  return root;
+}
 export function settings(env=process.env){
   const port=Number(env.NOTEBOOK_LOCAL_PORT||18766);
   if(!Number.isInteger(port)||port<1024||port>65535)throw new Error('Invalid local port (1024–65535)');

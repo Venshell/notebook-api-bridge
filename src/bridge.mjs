@@ -81,8 +81,8 @@ function terminalTransport({portFile=settings().portFile,acceptTarget=settings()
     }
     if(matches.length===1)return matches[0];
     for(const {sessionId} of matches)await send('Target.detachFromTarget',{sessionId}).catch(()=>{});
-    if(command)throw new PublicError(503,matches.length?'Multiple command terminals found; keep only one open':'Select the QTC command terminal in the ModelScope workspace with accessibility mode on');
-    throw new PublicError(503,'Select the Q5 worker terminal in the ModelScope workspace with accessibility mode on');
+    if(command)throw new PublicError(503,matches.length?'Multiple command terminals found; keep only one open':'Select the QTC command terminal in the configured workspace with accessibility mode on');
+    throw new PublicError(503,'Select the Q5 worker terminal in the configured workspace with accessibility mode on');
   }
   async function type(s,objectId,text){
     if(command){

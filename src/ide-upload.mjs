@@ -1,23 +1,25 @@
+import {workspaceRoot} from './config.mjs';
 import {statSync} from 'node:fs';
 import {basename,isAbsolute} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 
 // Run only inside the selected, same-origin IDE document.
-function explorer(action,name){
+function explorer(action,name,path){
+  const label=path.replaceAll('/','\\');
   const frames=[...document.querySelectorAll('iframe')].filter(f=>new URL(f.src||'about:blank').pathname==='/notebook/main.html');
   const d=frames.length===1&&frames[0].contentDocument;
   if(!d)return 'IDE unavailable';
   const rows=[...d.querySelectorAll('.monaco-list-row[role=treeitem]')];
-  const roots=rows.filter(e=>e.ariaLabel?.endsWith('(/mnt/workspace)')&&e.querySelector('.explorer-item')?.ariaLabel==='\\mnt\\workspace');
-  if(roots.length!==1)return 'Show the DSW-GPU workspace root in Explorer';
+  const roots=rows.filter(e=>e.ariaLabel?.endsWith('('+path+')')&&e.querySelector('.explorer-item')?.ariaLabel===label);
+  if(roots.length!==1)return 'Show the configured workspace root in Explorer';
   const root=roots[0];
-  const exists=rows.some(e=>e.querySelector('.explorer-item')?.ariaLabel==='\\mnt\\workspace\\'+name);
+  const exists=rows.some(e=>e.querySelector('.explorer-item')?.ariaLabel===label+'\\'+name);
   if(action==='check')return exists?'visible':'waiting';
-  if(root.ariaExpanded!=='true')return 'Expand DSW-GPU before uploading';
+  if(root.ariaExpanded!=='true')return 'Expand the workspace root before uploading';
   if(exists)return 'Destination already visible';
   const b=root.getBoundingClientRect(),frame=frames[0].getBoundingClientRect();
   const x=b.x+45,y=b.y+10;
-  if(!root.contains(d.elementFromPoint(x,y))||document.elementFromPoint(frame.x+x,frame.y+y)!==frames[0])return 'DSW root obscured';
+  if(!root.contains(d.elementFromPoint(x,y))||document.elementFromPoint(frame.x+x,frame.y+y)!==frames[0])return 'Workspace root obscured';
   return {x:frame.x+x,y:frame.y+y};
 }
 export async function upload({send,acceptTarget},file,signal){
@@ -29,7 +31,7 @@ export async function upload({send,acceptTarget},file,signal){
   const {sessionId}=await send('Target.attachToTarget',{targetId:targets[0].targetId,flatten:true});
   const cmd=(method,params)=>send(method,params,sessionId);
   async function step(action){
-    const expression='('+explorer.toString()+')('+JSON.stringify(action)+','+JSON.stringify(basename(file))+')';
+    const expression='('+explorer.toString()+')('+JSON.stringify(action)+','+JSON.stringify(basename(file))+','+JSON.stringify(workspaceRoot())+')';
     const r=await cmd('Runtime.evaluate',{expression,userGesture:true,returnByValue:true});
     if(!r.result?.value)throw new Error('IDE action unavailable');
     return r.result.value;
@@ -53,7 +55,7 @@ export async function upload({send,acceptTarget},file,signal){
       signal?.throwIfAborted();
       await cmd('Input.dispatchDragEvent',{type,...point,data});
     }
-    const status=await waitFor(()=>step('check'),60000,'Upload unconfirmed. Check DSW-GPU Explorer');
+    const status=await waitFor(()=>step('check'),60000,'Upload unconfirmed. Check the workspace Explorer');
     if(status!=='visible')throw new Error(status);
   }finally{
     await send('Target.detachFromTarget',{sessionId}).catch(()=>{});

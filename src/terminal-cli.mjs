@@ -4,12 +4,13 @@ import {StringDecoder} from 'node:string_decoder';
 import {pathToFileURL} from 'node:url';
 import {createCommandTransport} from './bridge.mjs';
 
+import {workspaceRoot} from './config.mjs';
 import {resolve} from 'node:path';
 import {endpoint,serve,client} from './terminal-daemon.mjs';
 
 const usage = 'Usage: npm run terminal -- [--cwd /notebook/path] [--timeout seconds] [--daemon | --upload file | --fetch HTTPS_URL filename | --tail handle | [--background] --exec "command"]\n' +
   'Without --exec: one command per prompt, :quit to exit. Requires a dedicated QTC Notebook terminal.';
-export function parseArgs(args){
+export function parseArgs(args,env=process.env){
   const opts={cwd:null,timeout:60,command:null,help:false};
   if(args.length===1&&args[0]==='--daemon')return {...opts,daemon:true};
   if(args.length===2&&args[0]==='--upload'&&args[1].trim())return {...opts,upload:resolve(args[1])};
@@ -19,7 +20,7 @@ export function parseArgs(args){
        !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,199}$/.test(name))throw new Error(usage);
     const source=url.href.replaceAll("'","'\\''");
     const command=[
-      'cd /mnt/workspace || exit 1',
+      "cd -- '"+workspaceRoot(env).replaceAll("'","'\\''")+"' || exit 1",
       'tmp=$(mktemp .qtc-XXXXXXXX) || exit 1',
       'trap \'rm -f -- "$tmp"\' EXIT',
       "curl -q -fsSL --proto '=https' --max-redirs 5 --max-time 280 --max-filesize 536870912 -o \"$tmp\" '"+source+"' && ln -T -- \"$tmp\" "+name
