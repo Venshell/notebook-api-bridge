@@ -50,7 +50,7 @@ export function createTransport(options){return terminalTransport(options);}
 export function createCommandTransport(options){return terminalTransport(options,true);}
 function terminalTransport({portFile=settings().portFile,acceptTarget=settings().acceptTarget}={},command=false){
   const wire=command?'QTC':'Q5';
-  const ready=nodes=>command?(strings(nodes).includes('QTC_COMMAND_READY v3')?3:0):protocol(nodes);
+  const ready=nodes=>command?(strings(nodes).includes('QTC_COMMAND_READY v4')?4:0):protocol(nodes);
   let ws,send,busy=false;
   async function connect(){
     if(!ws||ws.readyState!==WebSocket.OPEN){ws=await openSocket(portFile,command?90000:17000);send=rpc(ws);}
@@ -99,10 +99,10 @@ function terminalTransport({portFile=settings().portFile,acceptTarget=settings()
       arguments:[{value:text}],returnByValue:true});
     if(out.result?.value!==true)throw new PublicError(503,'Notebook terminal lost focus or did not accept input');
   }
-  function packet(nodes,mark){
+  function packet(lines,mark){
     const map=new Map();
     let total=null;
-    for(const line of strings(nodes)){
+    for(const line of lines){
       if(!line.startsWith(mark))continue;
       const row=line.slice(mark.length);
       const end=/^END (\d{1,2})$/.exec(row);
@@ -115,14 +115,31 @@ function terminalTransport({portFile=settings().portFile,acceptTarget=settings()
     if(rows.some(x=>!x))return null;
     return JSON.parse(Buffer.from(rows.join(''),'base64').toString('utf8'));
   }
-  async function readPacket(s,mark,signal){
+  async function readPacket(s,objectId,mark,signal){
     const until=Date.now()+3400;
+    let delay=command?20:95;
     do{
       if(signal?.aborted)throw new PublicError(499,'Client disconnected');
-      const {nodes}=await s.cmd('Accessibility.getFullAXTree',{frameId:s.frameId});
-      const got=packet(nodes,mark);
+      let rows;
+      if(command){
+        const {result}=await s.cmd('Runtime.callFunctionOn',{
+          objectId,returnByValue:true,arguments:[{value:mark}],
+          functionDeclaration:`function(prefix){
+            const tree=this.closest('.xterm')?.querySelector('.xterm-accessibility-tree');
+            if(!tree)return null;
+            return Array.from(tree.children,row=>row.textContent.trim())
+              .filter(line=>line.startsWith(prefix)&&line.length<=prefix.length+104).slice(-46);
+          }`});
+        rows=result?.value;
+      }
+      // Check AX near the deadline if the IDE exposes different row markup.
+      if(!rows||Date.now()+delay>=until){
+        rows=strings((await s.cmd('Accessibility.getFullAXTree',{frameId:s.frameId})).nodes);
+      }
+      const got=packet(rows,mark);
       if(got)return got;
-      await sleep(95);
+      await sleep(delay);
+      if(command)delay=Math.min(200,delay*2);
     }while(Date.now()<until);
     return null;
   }
@@ -137,25 +154,33 @@ function terminalTransport({portFile=settings().portFile,acceptTarget=settings()
       const {object}=await s.cmd('DOM.resolveNode',{backendNodeId:s.field.backendDOMNodeId});
       objectId=object.objectId;
       if(!objectId)throw new PublicError(503,'Cannot address the Q5 terminal');
-      await type(s,objectId,wire+'B '+tag+'\n');
-      active=true;
-      if(body!==null){
-        let seq=0;
-        for(let i=0;i<body.length;){
-          if(signal?.aborted)throw new PublicError(499,'Client disconnected');
-          const lines=[];
-          for(let j=0;j<5&&i<body.length;j++,i+=1950)lines.push(wire+'I '+tag+' '+seq+++' '+body.subarray(i,i+1950).toString('base64'));
-          await type(s,objectId,lines.join('\n')+'\n');
+      if(signal?.aborted)throw new PublicError(499,'Client disconnected');
+      let first=command&&body?.length&&body.length<=1950?randomBytes(4).toString('hex'):null;
+      if(first){
+        await type(s,objectId,`QTCX ${tag} ${first} ${body.toString('base64')}\n`);
+        active=true;
+      }else{
+        await type(s,objectId,wire+'B '+tag+'\n');
+        active=true;
+        if(body!==null){
+          let seq=0;
+          for(let i=0;i<body.length;){
+            if(signal?.aborted)throw new PublicError(499,'Client disconnected');
+            const lines=[];
+            for(let j=0;j<5&&i<body.length;j++,i+=1950)lines.push(wire+'I '+tag+' '+seq+++' '+body.subarray(i,i+1950).toString('base64'));
+            await type(s,objectId,lines.join('\n')+'\n');
+          }
         }
+        await type(s,objectId,wire+'R '+tag+'\n');
       }
-      await type(s,objectId,wire+'R '+tag+'\n');
       let offset=0,started=false,missed=0;
       const until=Date.now()+(body===null?20000:565000);
       while(Date.now()<until){
         if(signal?.aborted)throw new PublicError(499,'Client disconnected');
-        const nonce=randomBytes(4).toString('hex');
-        await type(s,objectId,wire+'P '+tag+' '+nonce+' '+offset+(s.version===3?' fast':'')+'\n');
-        const p=await readPacket(s,wire+'_'+tag+'_'+nonce+' ',signal);
+        const nonce=first??randomBytes(4).toString('hex');
+        if(!first)await type(s,objectId,wire+'P '+tag+' '+nonce+' '+offset+(s.version>=3?' fast':'')+'\n');
+        first=null;
+        const p=await readPacket(s,objectId,wire+'_'+tag+'_'+nonce+' ',signal);
         if(!p){
           if(++missed>=3)throw new PublicError(502,command?'Could not read response from the QTC command terminal':'Could not read response from the Q5 terminal');
           continue;
@@ -170,7 +195,7 @@ function terminalTransport({portFile=settings().portFile,acceptTarget=settings()
           const wire=Buffer.from(p.data,'base64');
           if(p.codec!==undefined&&p.codec!=='deflate')throw new PublicError(502,'Unknown terminal packet codec');
           const b=p.codec==='deflate'?inflateRawSync(wire,{maxOutputLength:1536}):wire;
-          if(b.length>(s.version===3?1536:384))throw new PublicError(502,'Oversized terminal packet');
+          if(b.length>(s.version>=3?1536:384))throw new PublicError(502,'Oversized terminal packet');
           offset+=b.length;
           if(offset>2097152)throw new PublicError(502,'Notebook response exceeded bridge limit');
           chunk(b);
@@ -180,7 +205,7 @@ function terminalTransport({portFile=settings().portFile,acceptTarget=settings()
           if(p.error)throw new PublicError(502,p.error);
           return;
         }
-        if(!p.data)await sleep(s.version===3?85:270);
+        if(!command&&!p.data)await sleep(s.version>=3?85:270);
       }
       throw new PublicError(504,'Notebook request timed out');
     }catch(e){

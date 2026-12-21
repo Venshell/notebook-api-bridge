@@ -179,7 +179,7 @@ def worker(command_runner=None):
         disabled[3]&=~termios.ECHO
         termios.tcsetattr(fd,termios.TCSANOW,disabled)
     op=build_opener(ProxyHandler({}),NoRedirect())
-    lock=threading.Lock()
+    lock=threading.Condition()
     current={}
     def request(job,body):
         response=None
@@ -190,6 +190,7 @@ def worker(command_runner=None):
                         if len(job['out'])+len(data)>MAX_RELAY:
                             raise ValueError('Command output exceeded 2 MiB')
                         job['out'].extend(data)
+                        lock.notify_all()
                 with lock:
                     job['status']=200
                 command_runner(body,job['cancel'],append)
@@ -222,6 +223,7 @@ def worker(command_runner=None):
                 response.close()
             with lock:
                 job['done']=True
+                lock.notify_all()
     def reply(tag,nonce,payload,width=42):
         data=base64.b64encode(json.dumps(payload,separators=(',',':')).encode()).decode()
         prefix=f'{wire}_{tag}_{nonce}'
@@ -231,16 +233,30 @@ def worker(command_runner=None):
         ready()
     def ready():
         if command_runner is not None:
-            print('QTC_COMMAND_READY v3',flush=True)
+            print('QTC_COMMAND_READY v4',flush=True)
         else:
             print('Q5_BRIDGE_READY v2',flush=True)
             print('Q5_BRIDGE_READY v3',flush=True)
-    ready()
-    try:
+    def frames():
         for line in sys.stdin:
             tokens=line.strip().removeprefix('\x1b[200~').removesuffix('\x1b[201~').split()
             if not tokens:
                 continue
+            if command_runner is not None and tokens[0]=='QTCX':
+                if len(tokens)!=4 or not re.fullmatch('[a-f0-9]{8}',tokens[2]) or len(tokens[3])>2800:
+                    continue
+                _,tag,nonce,data=tokens
+                if current.get('running') and not current.get('done'):
+                    continue
+                yield ['QTCB',tag]
+                yield ['QTCI',tag,'0',data]
+                yield ['QTCR',tag]
+                yield ['QTCP',tag,nonce,'0','fast']
+            else:
+                yield tokens
+    ready()
+    try:
+        for tokens in frames():
             if tokens==[wire+'_STOP']:
                 break
             if len(tokens)<2 or not re.fullmatch('[a-f0-9]{16}',tokens[1]):
@@ -285,6 +301,8 @@ def worker(command_runner=None):
                     slice_size=min(1536,max(280,(width*34-200)*9//16)) if fast else 384
                     offset=int(offset)
                     with lock:
+                        if command_runner is not None and offset==len(current['out']):
+                            lock.wait_for(lambda: current['done'] or len(current['out'])>offset, timeout=0.25)
                         if not 0<=offset<=len(current['out']):
                             payload={'status':502,'done':True,'error':'Invalid read offset','sse':False,'data':''}
                         else:

@@ -173,7 +173,9 @@ cd /mnt/workspace
 python3 -u /mnt/workspace/notebook-cli/terminal_worker.py
 ```
 
-出现 `QTC_COMMAND_READY v3` 后，在 Windows PowerShell 从仓库目录运行：
+QTC v4 需要同步更新上述两个文件并重启命令 worker。1950 字节以内的 JSON 请求由 QTCX 将启动、输入与首次读取合为一行，长请求仍按协议分帧。CLI 在页面中按请求标识筛选无障碍行，轮询间隔由 20 ms 退避到 200 ms，按字节偏移读增量。Q5 仍独立运行。
+
+出现 `QTC_COMMAND_READY v4` 后，在 Windows PowerShell 从仓库目录运行：
 
 ```powershell
 node .\src\terminal-cli.mjs --exec 'pwd'   # 单次命令，返回 Notebook 中的退出码
