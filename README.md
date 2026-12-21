@@ -178,6 +178,8 @@ QTC v4 需要同步更新上述两个文件并重启命令 worker。1950 字节�
 出现 `QTC_COMMAND_READY v4` 后，在 Windows PowerShell 从仓库目录运行：
 
 ```powershell
+node .\src\terminal-cli.mjs --daemon       # 在独立窗口启动一次，Ctrl+C 停止
+# 另开 PowerShell 运行
 node .\src\terminal-cli.mjs --exec 'pwd'   # 单次命令，返回 Notebook 中的退出码
 node .\src\terminal-cli.mjs --cwd /mnt/workspace --timeout 120  # 连续手动输入，:quit 退出
 ```
@@ -185,6 +187,8 @@ node .\src\terminal-cli.mjs --cwd /mnt/workspace --timeout 120  # 连续手动�
 也可以用 `npm run terminal -- --exec 'pwd'`。输出实时显示（stdout 和 stderr 合并）；同一 Linux worker 的前台命令共享物理目录及导出变量，重启 worker 清空。每次启动 Bash，通过 EXIT trap 保存最多 512 KiB 的状态，依赖 memfd、/proc 和 GNU env/readlink。超时或取消不写回，exec 或替换 EXIT trap 可能导致状态无法保存。别名、函数和未导出变量不保证保留。这不是完整的交互式终端，不支持 `vim`、`top` 或命令启动后的 stdin 输入。默认每条限时 60 秒，最长 300 秒。关闭 Notebook 中的专用终端即可停用。
 
 用 `--background --exec 'your-command'` 获取 16 位任务号，`--tail 任务号` 查询 running 或 exit N 和最近 32 KiB 合并日志。后台任务继承启动时的状态，独立运行，沿用命令超时。最多 8 项，满时淘汰最早已结束的记录。退出 worker 会清理任务。
+
+守护进程按工作区配置、Edge 端口文件和本地密钥目录区分 Windows 命名管道，首次请求建立 CDP 连接，断线后下次请求重新连接，可能需重新授权。管道通过 TLS-PSK 验证双方，独立随机密钥保存在本地 API Key 同目录的 qtc-*.key，请限制目录访问。最多 16 个已接收请求串行运行，排队或通信空闲 10 分钟断开。客户端断开会取消请求，重启不重放未确认命令。
 
 CLI 不监听 HTTP 端口，不接入模型的工具调用，不读取浏览器 Cookie 或 API Key。只在自己信任的 Windows 和 Notebook 上启用；命令拥有 Notebook 当前账户的权限。CLI 与模型 API 的 Q5 worker 不共享终端，同时使用时须各自选中对应终端再发请求。
 

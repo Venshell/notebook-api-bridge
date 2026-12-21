@@ -4,11 +4,13 @@ import {StringDecoder} from 'node:string_decoder';
 import {pathToFileURL} from 'node:url';
 import {createCommandTransport} from './bridge.mjs';
 
+import {endpoint,serve,client} from './terminal-daemon.mjs';
 
-const usage = 'Usage: npm run terminal -- [--cwd /notebook/path] [--timeout seconds] [--tail handle | [--background] --exec "command"]\n' +
+const usage = 'Usage: npm run terminal -- [--cwd /notebook/path] [--timeout seconds] [--daemon | --tail handle | [--background] --exec "command"]\n' +
   'Without --exec: one command per prompt, :quit to exit. Requires a dedicated QTC Notebook terminal.';
 export function parseArgs(args){
   const opts={cwd:null,timeout:60,command:null,help:false};
+  if(args.length===1&&args[0]==='--daemon')return {...opts,daemon:true};
   while(args.length){
     const flag=args.shift();
     if(flag==='--help'||flag==='-h')return {...opts,help:true};
@@ -90,8 +92,16 @@ export async function execute(driver,{command,cwd=null,timeout=60,tail,backgroun
 async function main(){
   const opts=parseArgs(process.argv.slice(2));
   if(opts.help){console.log(usage);return;}
+  if(opts.daemon){
+    const server=serve(createCommandTransport(),endpoint(true));
+    server.on('error',e=>{console.error(e.code);process.exitCode=1;});
+    server.on('listening',()=>console.error('QTC daemon ready. Ctrl+C to stop.'));
+    return;
+  }
   if(!opts.tail&&opts.command===null&&!process.stdin.isTTY)throw new Error('Use --exec when stdin is not an interactive terminal');
-  const driver=createCommandTransport(), controller=new AbortController();
+  let driver;
+  try{driver=client(endpoint());}catch{throw new Error('Start --daemon first and check the QTC key');}
+  const controller=new AbortController();
   let rl;
   const interrupt=()=>{controller.abort();rl?.close();};
   const run=command=>execute(driver,{...opts,command},{
