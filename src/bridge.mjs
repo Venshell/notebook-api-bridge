@@ -163,6 +163,17 @@ function terminalTransport({portFile=settings().portFile,acceptTarget=settings()
       objectId=object.objectId;
       if(!objectId)throw new PublicError(503,'Cannot address the Q5 terminal');
       if(signal?.aborted)throw new PublicError(499,'Client disconnected');
+      if(command){
+        const {result}=await s.cmd('Runtime.callFunctionOn',{
+          objectId,returnByValue:true,
+          functionDeclaration:`function(){
+            const tree=this.closest('.xterm')?.querySelector('.xterm-accessibility-tree');
+            return tree?.childElementCount??null;
+          }`});
+        // Up to 34 data rows plus END, READY and the cursor line.
+        if(Number.isInteger(result?.value)&&result.value<37)
+          throw new PublicError(503,'Expand the QTC terminal to at least 37 rows. Command not sent');
+      }
       let first=command&&body?.length&&body.length<=1950?randomBytes(4).toString('hex'):null;
       if(first){
         await type(s,objectId,`QTCX ${tag} ${first} ${body.toString('base64')}\n`);
@@ -190,7 +201,7 @@ function terminalTransport({portFile=settings().portFile,acceptTarget=settings()
         first=null;
         const p=await readPacket(s,objectId,wire+'_'+tag+'_'+nonce+' ',signal);
         if(!p){
-          if(++missed>=3)throw new PublicError(502,command?'Could not read response from the QTC command terminal':'Could not read response from the Q5 terminal');
+          if(++missed>=3)throw new PublicError(502,command?'QTC response lost. Check remote state before retrying':'Could not read response from the Q5 terminal');
           continue;
         }
         missed=0;
